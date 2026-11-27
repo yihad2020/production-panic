@@ -1,39 +1,20 @@
 # Production Panic
 
-**An interactive production-incident game built with React and Express.**
+**An interactive incident-management arcade game built with React, Express and Vite.**
 
-Production Panic turns common software incidents into a fast-paced monitoring game. API timeouts, database overloads, authentication failures, UI bugs, and payment errors appear across a live incident map. The player must resolve them before their timers expire and system health reaches zero.
+Resolve simulated production incidents before their timers expire and system health reaches zero. The project combines an animated monitoring dashboard with a lightweight REST API for score submissions.
 
-The project combines a real-time React UI with a lightweight Express leaderboard API and a Vercel-oriented deployment setup.
+## Engineering highlights
 
-## What it demonstrates
-
-- Interactive state-driven React UI
-- Real-time animation with `requestAnimationFrame`
-- Timed event and incident lifecycle management
-- Severity-based game rules
-- API integration between frontend and backend
-- Input validation and HTTP error handling
-- Responsive dashboard-style UI
-- Serverless deployment considerations
+- React state and lifecycle management for timed incidents, scoring and health.
+- `requestAnimationFrame` movement with edge collisions and severity-based velocity.
+- Independent spawn and countdown timers with effect cleanup.
+- REST API integration, basic input validation and HTTP error handling.
+- Vercel routing for a static frontend and serverless Express handler.
 
 ## Gameplay
 
-Each incident has its own:
-
-- Type
-- Severity
-- Point value
-- Damage value
-- Lifetime
-- Position
-- Movement velocity
-
-Higher-severity incidents move faster and cause more damage if ignored.
-
-The player earns points by fixing incidents before they expire. Expired incidents reduce system health; once health reaches zero, production is considered down and the run ends.
-
-## Incident types
+Start a run, click moving incidents to resolve them, and keep system health above zero. Missed incidents reduce health. Submit your final score to the leaderboard.
 
 | Incident | Severity | Points | Damage |
 | --- | --- | ---: | ---: |
@@ -43,38 +24,65 @@ The player earns points by fixing incidents before they expire. Expired incident
 | UI Bug | Low | 10 | 8 |
 | Payment Error | Critical | 45 | 30 |
 
-## Features
+## Architecture
 
-### Live incident map
+```mermaid
+flowchart LR
+  A[React dashboard] --> B[Game state and timers]
+  A --> C[Fetch API client]
+  C --> D[Express REST API]
+  D --> E[In-memory leaderboard]
+```
 
-Incidents spawn dynamically and move around the monitoring surface with severity-based speed. Movement uses an animation loop and edge-bounce behavior rather than static positioning.
+| File | Responsibility |
+| --- | --- |
+| [client/src/App.jsx](client/src/App.jsx) | Game state, animation, incident lifecycle and UI |
+| [client/src/api.js](client/src/api.js) | Leaderboard HTTP requests |
+| [api/index.js](api/index.js) | Express endpoints and score storage |
+| [vercel.json](vercel.json) | Frontend build and routing |
 
-### Countdown and health system
+## Run locally
 
-Each incident has a limited lifetime. If it expires:
+Use a current Node.js LTS release compatible with Vite 8 and npm.
 
-- the incident disappears;
-- system health decreases;
-- the event log records the failure.
+```bash
+git clone https://github.com/yihad2020/production-panic.git
+cd production-panic
+npm --prefix client install
+npm --prefix api install
+npx vercel dev
+```
 
-### Scoring
+Follow the URL and setup prompts printed by the Vercel CLI. The API exports an Express application rather than calling `listen`, so the Vercel development runtime is the intended full-stack setup.
 
-Resolving an incident awards points based on severity and business impact.
+For frontend-only development, run `npm --prefix client run dev`. Leaderboard requests require the API to be available at `/api`.
 
-### Event log
+## API reference
 
-The interface maintains a short rolling log of events such as:
+| Method | Endpoint | Behavior |
+| --- | --- | --- |
+| GET | `/api/leaderboard` | Returns the top ten scores |
+| POST | `/api/leaderboard` | Accepts a name and numeric score; returns 201 or 400 |
 
-- incidents appearing;
-- incidents being fixed;
-- expired incidents;
-- score submissions;
-- production failure.
+Example request body:
 
-### Leaderboard
+```json
+{"name":"Player","score":120}
+```
 
-The frontend integrates with an Express API that exposes:
+## Verification
 
-```http
-GET /api/leaderboard
-POST /api/leaderboard
+```bash
+npm --prefix client run lint
+npm --prefix client run build
+```
+
+Manual checks: start and restart a game, resolve incidents, allow health to reach zero, submit a score, and check error handling when the API is unavailable.
+
+## Limitations and next steps
+
+The leaderboard is stored in memory and may reset or differ across serverless instances. Scores are client-submitted and are not independently verified. A production version would add durable persistence, stronger validation, rate limiting, server-authoritative scoring and automated gameplay tests.
+
+## Author
+
+[Yihad Salek](https://github.com/yihad2020) · [Portfolio](https://yihadsalek.vercel.app/)
