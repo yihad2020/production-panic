@@ -1,345 +1,105 @@
-import { useEffect, useState, useRef, useCallback } from "react";
-import { getLeaderboard, submitScore } from "./api";
-import "./App.css";
+import { useEffect, useRef, useState } from 'react';
+import { initialGame, startGame, tick, resolve, level } from './game.js';
+import { getLeaderboard, submitScore } from './api';
+import './App.css';
 
-const INCIDENT_TYPES = [
-  { title: "API Timeout",      icon: "🌐", severity: "medium",   points: 20, damage: 15, lifetime: 7  },
-  { title: "Database Overload",icon: "🗄️",  severity: "critical", points: 40, damage: 25, lifetime: 6  },
-  { title: "Auth Failure",     icon: "🔐", severity: "high",     points: 30, damage: 20, lifetime: 6  },
-  { title: "UI Bug",           icon: "🎨", severity: "low",      points: 10, damage: 8,  lifetime: 9  },
-  { title: "Payment Error",    icon: "💳", severity: "critical", points: 45, damage: 30, lifetime: 5  },
-];
-
-const SPEED_BASE = 0.25;   // % per frame
-const SPEED_SCALE = 0.12;  // extra speed per severity level
-
-const severitySpeed = { low: 0, medium: 1, high: 2, critical: 3 };
-
-function makeIncident() {
-  const type = INCIDENT_TYPES[Math.floor(Math.random() * INCIDENT_TYPES.length)];
-  const angle = Math.random() * Math.PI * 2;
-  const spd = SPEED_BASE + severitySpeed[type.severity] * SPEED_SCALE;
-  return {
-    id: crypto.randomUUID(),
-    ...type,
-    timeLeft: type.lifetime,
-    // position in % of container
-    x: 10 + Math.random() * 80,
-    y: 10 + Math.random() * 80,
-    // velocity in % per animation frame
-    vx: Math.cos(angle) * spd,
-    vy: Math.sin(angle) * spd,
-  };
+const time = seconds => [Math.floor(seconds / 60), Math.floor(seconds % 60)].map(n => String(n).padStart(2, '0')).join(':');
+function Metric({ label, value, children }) {
+  return <article className="metric"><span>{label}</span><strong>{value}</strong>{children}</article>;
 }
 
-function App() {
-  const [gameStarted, setGameStarted] = useState(false);
-  const [gameOver, setGameOver]       = useState(false);
-  const [incidents, setIncidents]     = useState([]);
-  const [score, setScore]             = useState(0);
-  const [health, setHealth]           = useState(100);
-  const [eventLog, setEventLog]       = useState([]);
-  const [playerName, setPlayerName]   = useState("");
-  const [leaderboard, setLeaderboard] = useState([]);
-  const [scoreSubmitted, setScoreSubmitted] = useState(false);
-  const [leaderboardError, setLeaderboardError] = useState("");
+export default function App() {
+  const [game, setGame] = useState(initialGame);
+  const current = useRef(game);
+  const [board, setBoard] = useState([]);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [boardLoading, setBoardLoading] = useState(true);
 
-  const rafRef      = useRef(null);
-  const healthRef   = useRef(100);
-  const gameRef     = useRef(false);
-
-  const addLog = useCallback((msg) => {
-    setEventLog((prev) => [msg, ...prev].slice(0, 8));
+  function replace(next) { current.current = next; setGame(next); }
+  function start() {
+    replace(startGame()); setName(''); setSaved(false); setError('');
+  }
+  useEffect(() => {
+    let active = true;
+    getLeaderboard().then(data => { if (active) setBoard(data); })
+      .catch(() => { if (active) setError('Leaderboard unavailable. You can still play.'); })
+      .finally(() => { if (active) setBoardLoading(false); });
+    return () => { active = false; };
   }, []);
-
-  // ── Leaderboard ──
-  async function loadLeaderboard() {
-    try {
-      setLeaderboardError("");
-      const data = await getLeaderboard();
-      setLeaderboard(data);
-    } catch {
-      setLeaderboardError("Could not load leaderboard.");
-    }
-  }
-
-  async function handleSubmitScore(event) {
-    event.preventDefault();
-    const cleanName = playerName.trim();
-    if (!cleanName) { setLeaderboardError("Enter your name first."); return; }
-    try {
-      setLeaderboardError("");
-      await submitScore(cleanName, score);
-      setScoreSubmitted(true);
-      setPlayerName("");
-      await loadLeaderboard();
-      addLog(`🏆 Score submitted as ${cleanName}`);
-    } catch {
-      setLeaderboardError("Could not submit score.");
-    }
-  }
-
-  useEffect(() => { loadLeaderboard(); }, []);
-
-  // ── Game start / reset ──
-  function startGame() {
-    setGameStarted(true);
-    setGameOver(false);
-    setIncidents([]);
-    setScore(0);
-    setHealth(100);
-    healthRef.current = 100;
-    gameRef.current = true;
-    setPlayerName("");
-    setScoreSubmitted(false);
-    setLeaderboardError("");
-    setEventLog(["System booted. Monitoring production..."]);
-  }
-
-  // ── Spawn interval ──
   useEffect(() => {
-    if (!gameStarted || gameOver) return;
-    const id = setInterval(() => {
-      if (!gameRef.current) return;
-      setIncidents((prev) => {
-        const inc = makeIncident();
-        addLog(`${inc.icon} New incident: ${inc.title}`);
-        return [...prev, inc];
-      });
-    }, 2000);
-    return () => clearInterval(id);
-  }, [gameStarted, gameOver, addLog]);
-
-  // ── Countdown timer (1s tick) ──
-  useEffect(() => {
-    if (!gameStarted || gameOver) return;
-    const id = setInterval(() => {
-      if (!gameRef.current) return;
-      setIncidents((prev) => {
-        const next = [];
-        for (const inc of prev) {
-          const tl = inc.timeLeft - 1;
-          if (tl <= 0) {
-            const newHealth = Math.max(0, healthRef.current - inc.damage);
-            healthRef.current = newHealth;
-            setHealth(newHealth);
-            addLog(`❌ ${inc.title} expired. -${inc.damage} health`);
-            if (newHealth <= 0) {
-              gameRef.current = false;
-              setGameOver(true);
-              setGameStarted(false);
-              setIncidents([]);
-              addLog("🔥 Production went down. Game over.");
-              return [];
-            }
-          } else {
-            next.push({ ...inc, timeLeft: tl });
-          }
-        }
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [gameStarted, gameOver, addLog]);
-
-  // ── Animation loop: move dots ──
-  useEffect(() => {
-    if (!gameStarted || gameOver) return;
-
-    function tick() {
-      setIncidents((prev) =>
-        prev.map((inc) => {
-          let { x, y, vx, vy } = inc;
-          x += vx;
-          y += vy;
-          // Bounce off edges (5%–95%)
-          if (x < 5  || x > 95) { vx = -vx; x = Math.max(5, Math.min(95, x)); }
-          if (y < 5  || y > 95) { vy = -vy; y = Math.max(5, Math.min(95, y)); }
-          // Small random drift
-          vx += (Math.random() - 0.5) * 0.03;
-          vy += (Math.random() - 0.5) * 0.03;
-          // Cap speed
-          const speed = Math.hypot(vx, vy);
-          const maxSpd = SPEED_BASE + severitySpeed[inc.severity] * SPEED_SCALE + 0.2;
-          if (speed > maxSpd) { vx = (vx / speed) * maxSpd; vy = (vy / speed) * maxSpd; }
-          return { ...inc, x, y, vx, vy };
-        })
-      );
-      rafRef.current = requestAnimationFrame(tick);
+    if (game.status !== 'running') return;
+    let frame, previous;
+    function update(now) {
+      const dt = previous === undefined ? 0 : Math.min((now - previous) / 1000, .1);
+      previous = now;
+      if (dt) { const next = tick(current.current, dt); current.current = next; setGame(next); }
+      if (current.current.status === 'running') frame = requestAnimationFrame(update);
     }
+    frame = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frame);
+  }, [game.status]);
 
-    rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [gameStarted, gameOver]);
-
-  // ── Fix incident (click) ──
-  function fixIncident(id, e) {
-    e.stopPropagation();
-    setIncidents((prev) => {
-      const inc = prev.find((i) => i.id === id);
-      if (!inc) return prev;
-      setScore((s) => s + inc.points);
-      addLog(`✅ Fixed: ${inc.title} +${inc.points} pts`);
-      return prev.filter((i) => i.id !== id);
-    });
+  async function refresh() {
+    setBoardLoading(true); setError('');
+    try { setBoard(await getLeaderboard()); }
+    catch { setError('Leaderboard unavailable.'); }
+    finally { setBoardLoading(false); }
   }
-
-  const criticalCount = incidents.filter((i) => i.severity === "critical").length;
-
-  return (
-    <main className="app">
-      {/* ── Hero ── */}
-      <section className="hero">
-        <div>
-          <p className="eyebrow">Production Monitoring // Live Map</p>
-          <h1>Production Panic</h1>
-          <p className="subtitle">Click bugs on the map before they crash your system.</p>
+  async function save(e) {
+    e.preventDefault();
+    if (saving || saved || !name.trim() || current.current.status !== 'over') return;
+    setSaving(true); setError('');
+    try { await submitScore(name.trim(), current.current.score); setSaved(true); await refresh(); }
+    catch { setError('Could not save your score. Try again.'); }
+    finally { setSaving(false); }
+  }
+  const running = game.status === 'running';
+  const over = game.status === 'over';
+  const critical = game.incidents.filter(i => i.severity === 'critical').length;
+  return <main className="app">
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark" aria-hidden="true">▦</span><div><h1>Production Panic</h1><p>Incident response simulator</p></div></div>
+      <div className="top-actions"><span className={'status ' + (over ? 'offline' : running ? 'online' : '')}><i/>{over ? 'Offline' : running ? 'Monitoring' : 'Standby'}</span><button className="primary" disabled={saving} onClick={start}>{running ? 'Restart' : over ? 'New run' : 'Start shift'}</button></div>
+    </header>
+    <section className="metrics" aria-label="Run statistics">
+      <Metric label="System health" value={game.health + '%'}><div className="health"><div style={{width: game.health + '%', background: game.health < 35 ? 'var(--red)' : game.health < 65 ? 'var(--amber)' : 'var(--green)'}}/></div></Metric>
+      <Metric label="Score" value={game.score.toLocaleString()}><small>{game.streak} current streak</small></Metric>
+      <Metric label="Resolved" value={game.resolved}><small>{game.missed} missed</small></Metric>
+      <Metric label="Shift time" value={time(game.elapsed)}><small>Level {level(game.elapsed)}</small></Metric>
+    </section>
+    <section className="workspace">
+      <section className="panel map-panel">
+        <div className="panel-heading"><div><h2>Live incidents</h2><p>Resolve alerts before their timers expire.</p></div><span className="count">{game.incidents.length} active / {critical} critical</span></div>
+        <div className="map">
+          <div className="map-grid" aria-hidden="true"/>
+          {game.status === 'idle' && <div className="center"><h2>Ready for your shift?</h2><p>Click the moving alerts to keep production online. Alerts arrive faster as your shift progresses.</p><button className="primary" onClick={start}>Start shift</button></div>}
+          {running && !game.incidents.length && <div className="quiet">No active incidents</div>}
+          {game.incidents.map(i => <button key={i.id} className={'incident ' + i.severity}
+            style={{left: i.x + '%', top: i.y + '%'}} onClick={() => replace(resolve(current.current, i.id))}
+            aria-label={i.title + ', ' + i.severity + ', ' + Math.ceil(i.timeLeft) + ' seconds remaining'}>
+            <span className="incident-code">{i.code}</span><span className="incident-label">{i.title}</span><span className="timer"><i style={{width: Math.max(0, i.timeLeft / i.lifetime * 100) + '%'}}/></span>
+          </button>)}
+          {over && <div className="center ended"><span className="failure">Production offline</span><h2>{game.score.toLocaleString()} points</h2><p>{game.resolved} resolved · {game.missed} missed · Best streak {game.bestStreak}</p><button className="primary" disabled={saving} onClick={start}>Try again</button></div>}
         </div>
-        <button className="primary-button" onClick={startGame}>
-          {gameOver ? "Restart" : gameStarted ? "Restart" : "Start Game"}
-        </button>
+        <div className="legend">{['critical','high','medium','low'].map(s => <span key={s} className={s}><i/>{s}</span>)}</div>
       </section>
-
-      {/* ── Stats ── */}
-      <section className="stats-grid">
-        <div className="stat-card">
-          <span>Score</span>
-          <strong>{score}</strong>
-        </div>
-        <div className="stat-card">
-          <span>System Health</span>
-          <strong>{health}%</strong>
-          <div className="health-bar"><div style={{ width: `${health}%` }} /></div>
-        </div>
-        <div className="stat-card">
-          <span>Active Incidents</span>
-          <strong>{incidents.length}</strong>
-        </div>
-        <div className="stat-card">
-          <span>Critical</span>
-          <strong>{criticalCount}</strong>
-        </div>
-      </section>
-
-
-
-      {/* ── Dashboard ── */}
-      <section className="dashboard">
-
-        {/* ── Map ── */}
-        <div className="incidents-panel">
-          <div className="panel-header">
-            <h2>Live Incident Map</h2>
-            <span>{gameStarted ? "● MONITORING" : "○ IDLE"}</span>
-          </div>
-
-          <div className="map-canvas">
-            {/* Game Over overlay */}
-            {gameOver && (
-              <div className="game-over-overlay">
-                <div className="game-over-box">
-                  <h2>⚠ Production crashed.</h2>
-                  <p>Final score: {score}</p>
-                  <button className="primary-button" onClick={startGame}>Try Again</button>
-                </div>
-              </div>
-            )}
-            {/* Empty states */}
-            {!gameStarted && !gameOver && (
-              <div className="empty-state">Press Start Game to begin monitoring</div>
-            )}
-            {gameStarted && incidents.length === 0 && (
-              <div className="empty-state">All systems nominal...</div>
-            )}
-
-            {/* Incident dots */}
-            {incidents.map((inc) => (
-              <div
-                key={inc.id}
-                className={`incident-dot ${inc.severity}`}
-                style={{ left: `${inc.x}%`, top: `${inc.y}%` }}
-                onClick={(e) => fixIncident(inc.id, e)}
-              >
-                <div className="dot-core">
-                  <div className="dot-ring" />
-                  <div className="dot-ring-2" />
-                  <div className="dot-icon">{inc.icon}</div>
-                </div>
-
-                {/* Tooltip */}
-                <div className="dot-tooltip">
-                  <strong>{inc.title}</strong>
-                  <span>{inc.severity.toUpperCase()} · {inc.timeLeft}s · +{inc.points}pts</span>
-                </div>
-
-                {/* Timer bar */}
-                <div className="dot-timer-bar">
-                  <div
-                    className="dot-timer-fill"
-                    style={{ width: `${(inc.timeLeft / inc.lifetime) * 100}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* ── Side Stack ── */}
-        <aside className="side-stack">
-
-          {/* Leaderboard */}
-          <section className="panel leaderboard-panel">
-            <div className="panel-header">
-              <h2>Leaderboard</h2>
-              <button className="ghost-button" onClick={loadLeaderboard}>Refresh</button>
-            </div>
-
-            {gameOver && !scoreSubmitted && (
-              <form className="score-form" onSubmit={handleSubmitScore}>
-                <label htmlFor="playerName">Submit your score</label>
-                <div className="score-form-row">
-                  <input
-                    id="playerName"
-                    type="text"
-                    placeholder="Your callsign"
-                    value={playerName}
-                    onChange={(e) => setPlayerName(e.target.value)}
-                  />
-                  <button type="submit">Save</button>
-                </div>
-              </form>
-            )}
-
-            {scoreSubmitted && <p className="success-message">Score transmitted.</p>}
-            {leaderboardError && <p className="error-message">{leaderboardError}</p>}
-
-            <div className="leaderboard-list">
-              {leaderboard.map((entry, i) => (
-                <div className="leaderboard-row" key={entry.id}>
-                  <span>#{i + 1}</span>
-                  <strong>{entry.name}</strong>
-                  <em>{entry.score}</em>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Event Log */}
-          <section className="panel log-panel">
-            <div className="panel-header">
-              <h2>Event Log</h2>
-            </div>
-            <div className="log-list">
-              {eventLog.map((ev, i) => (
-                <p key={`${ev}-${i}`}>{ev}</p>
-              ))}
-            </div>
-          </section>
-
-        </aside>
-      </section>
-    </main>
-  );
+      <aside className="side">
+        <section className="panel"><div className="panel-heading"><h2>Leaderboard</h2><button className="secondary" onClick={refresh} disabled={boardLoading}>Refresh</button></div>
+          {over && !saved && <form onSubmit={save}><label htmlFor="name">Save your score</label><div className="form-row"><input id="name" value={name} maxLength={24} required placeholder="Your name" onChange={e => setName(e.target.value)}/><button className="primary" disabled={saving}>{saving ? 'Saving' : 'Save'}</button></div></form>}
+          {saved && <p className="notice">Score saved.</p>}
+          {error && <p role="status" className="error">{error}</p>}
+          <ol className="ranking">{board.map((entry, i) => <li key={entry.id}><span>{String(i + 1).padStart(2,'0')}</span><strong>{entry.name}</strong><b>{entry.score.toLocaleString()}</b></li>)}</ol>
+          {!board.length && !boardLoading && <p className="notice">No scores yet.</p>}
+          {boardLoading && <p className="notice">Loading scores…</p>}
+        </section>
+        <section className="panel"><div className="panel-heading"><h2>Activity</h2><span className="count">Latest 12</span></div>
+          <ul className="events">{game.log.map((e, i) => <li key={e.time + '-' + i} className={e.kind}><time>{time(e.time)}</time><span>{e.message}</span></li>)}</ul>
+          {!game.log.length && <p className="notice">Events appear during a shift.</p>}
+        </section>
+      </aside>
+    </section>
+  </main>;
 }
-
-export default App;
