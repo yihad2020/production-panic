@@ -11,6 +11,6 @@ jobs:
         with:
           node-version: 22
       - run: npm --prefix api ci
-      - run: npm --prefix client ci
+      - run: npm --prefix client install
       - run: node --test client/src/game.test.js api/leaderboard.test.js
       - run: npm --prefix client run build
