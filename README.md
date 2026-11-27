@@ -1,5 +1,7 @@
 # Production Panic
 
+[Live demo](https://production-panic.vercel.app)
+
 An incident-response arcade game built with React and Express. Resolve moving alerts before they expire and bring production down. The difficulty increases every 20 seconds, and consecutive resolutions earn bonus points.
 
 ## Run locally
@@ -8,7 +10,7 @@ Requires Node.js 22.12+ (or a newer supported LTS release).
 
 ```bash
 npm --prefix api ci
-npm --prefix client ci
+npm --prefix client install
 ```
 
 In separate terminals:
